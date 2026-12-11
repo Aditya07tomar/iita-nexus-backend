@@ -2,174 +2,134 @@ const db = require('../config/db');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
+const nodemailer = require('nodemailer');
 
-/**
- * POST /api/auth/register
- * Create a new user account with hashed password.
- */
+const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const validPassword = (value) =>
+    typeof value === 'string' && value.length >= 6 && Buffer.byteLength(value) <= 72;
+const hashToken = (value) => crypto.createHash('sha256').update(value).digest('hex');
+
 exports.register = async (req, res) => {
+    const { name, email, password, roll_no } = req.body ?? {};
+    if (typeof name !== 'string' || !name.trim() || name.length > 100 ||
+        typeof email !== 'string' || email.length > 150 || !emailPattern.test(email) ||
+        !validPassword(password) ||
+        (roll_no != null && (typeof roll_no !== 'string' || roll_no.length > 50))) {
+        return res.status(400).json({ message: 'Enter a valid name, email, roll number and password (6 characters minimum, 72 bytes maximum).' });
+    }
+
     try {
-        const { name, email, password, roll_no, role_id } = req.body;
-
-        // 1. Check if user already exists
-        const [existingUser] = await db.execute('SELECT * FROM users WHERE email = ?', [email]);
-        if (existingUser.length > 0) {
-            return res.status(400).json({ message: "User already exists" });
-        }
-
-        // 2. Hash the password (Don't store plain text!)
-        const salt = await bcrypt.genSalt(10);
-        const hashedPassword = await bcrypt.hash(password, salt);
-
-        // 3. Insert into Database
+        const hashedPassword = await bcrypt.hash(password, 10);
         await db.execute(
-            'INSERT INTO users (name, email, password, roll_no, role_id) VALUES (?, ?, ?, ?, ?)',
-            [name, email, hashedPassword, roll_no, role_id || 1] // Default to role 1 (Student)
+            'INSERT INTO users (name, email, password, roll_no, role_id) VALUES (?, ?, ?, ?, 1)',
+            [name.trim(), email, hashedPassword, roll_no || null]
         );
-
-        res.status(201).json({ message: "User registered successfully" });
+        res.status(201).json({ message: 'User registered successfully' });
     } catch (error) {
-        res.status(500).json({ message: "Server error", error: error.message });
+        if (error.code === 'ER_DUP_ENTRY') {
+            return res.status(400).json({ message: 'User already exists' });
+        }
+        console.error('Registration failed:', error.code);
+        res.status(500).json({ message: 'Registration is temporarily unavailable' });
     }
 };
 
-/**
- * POST /api/auth/login
- * Authenticate user and return JWT token.
- */
 exports.login = async (req, res) => {
+    const { email, password } = req.body ?? {};
+    if (typeof email !== 'string' || typeof password !== 'string') {
+        return res.status(400).json({ message: 'Invalid credentials' });
+    }
+
     try {
-        const { email, password } = req.body;
-
-        // 1. Find User
-        const [users] = await db.execute('SELECT * FROM users WHERE email = ?', [email]);
-        if (users.length === 0) {
-            return res.status(400).json({ message: "Invalid Credentials" });
+        const [[user]] = await db.execute('SELECT * FROM users WHERE email = ?', [email]);
+        if (!user || !(await bcrypt.compare(password, user.password))) {
+            return res.status(400).json({ message: 'Invalid credentials' });
         }
 
-        const user = users[0];
-
-        // 2. Compare Password
-        const isMatch = await bcrypt.compare(password, user.password);
-        if (!isMatch) {
-            return res.status(400).json({ message: "Invalid Credentials" });
-        }
-
-        // 3. Create JWT Token
-        const token = jwt.sign(
-            { id: user.id, role: user.role_id },
-            process.env.JWT_SECRET,
-            { expiresIn: '1d' }
-        );
-
-        res.json({
-            token,
-            user: { id: user.id, name: user.name, email: user.email, role: user.role_id }
-        });
+        const token = jwt.sign({ id: user.id, role: user.role_id }, process.env.JWT_SECRET, { expiresIn: '1d' });
+        res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role_id } });
     } catch (error) {
-        res.status(500).json({ message: "Server error", error: error.message });
+        console.error('Login failed:', error.code);
+        res.status(500).json({ message: 'Sign-in is temporarily unavailable' });
     }
 };
 
-/**
- * POST /api/auth/forgot-password
- * Generate a password reset token and return it.
- * In production, this would send an email. For now, returns the token directly.
- */
 exports.forgotPassword = async (req, res) => {
+    const { email } = req.body ?? {};
+    if (typeof email !== 'string' || email.length > 150 || !emailPattern.test(email)) {
+        return res.status(400).json({ message: 'Enter a valid email address' });
+    }
+
+    const { SMTP_URL, SMTP_FROM, FRONTEND_URL } = process.env;
+    if (!SMTP_URL || !SMTP_FROM || !FRONTEND_URL) {
+        return res.status(503).json({ message: 'Password reset is temporarily unavailable' });
+    }
+
     try {
-        const { email } = req.body;
-
-        if (!email) {
-            return res.status(400).json({ message: "Email is required" });
+        const [[user]] = await db.execute('SELECT id FROM users WHERE email = ?', [email]);
+        if (user) {
+            const token = crypto.randomBytes(32).toString('hex');
+            const resetUrl = new URL('/reset-password', FRONTEND_URL);
+            resetUrl.searchParams.set('token', token);
+            await db.execute(
+                'INSERT INTO password_reset_tokens (user_id, token, expires_at) VALUES (?, ?, NOW() + INTERVAL 15 MINUTE)',
+                [user.id, hashToken(token)]
+            );
+            try {
+                await nodemailer.createTransport(SMTP_URL).sendMail({
+                    from: SMTP_FROM,
+                    to: email,
+                    subject: 'Reset your CampusFlow password',
+                    text: `Reset your CampusFlow password within 15 minutes: ${resetUrl.href}`
+                });
+            } catch (error) {
+                await db.execute('DELETE FROM password_reset_tokens WHERE token = ?', [hashToken(token)]);
+                console.error('Could not deliver password reset email:', error.code);
+            }
         }
-
-        // 1. Check if user exists
-        const [users] = await db.execute('SELECT id, name FROM users WHERE email = ?', [email]);
-        if (users.length === 0) {
-            // Don't reveal whether user exists (security best practice)
-            return res.json({ message: "If this email is registered, a reset link has been sent." });
-        }
-
-        const userId = users[0].id;
-
-        // 2. Generate a secure random token
-        const resetToken = crypto.randomBytes(32).toString('hex');
-
-        // 3. Set expiry to 15 minutes from now
-        const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
-
-        // 4. Invalidate any existing tokens for this user
-        await db.execute(
-            'UPDATE password_reset_tokens SET used = 1 WHERE user_id = ? AND used = 0',
-            [userId]
-        );
-
-        // 5. Store the new token
-        await db.execute(
-            'INSERT INTO password_reset_tokens (user_id, token, expires_at) VALUES (?, ?, ?)',
-            [userId, resetToken, expiresAt]
-        );
-
-        // In production: send email with reset link
-        // For dev/demo: return the token directly
-        res.json({
-            message: "If this email is registered, a reset link has been sent.",
-            // DEV ONLY — remove in production
-            resetToken,
-            resetLink: `/reset-password?token=${resetToken}`
-        });
+        res.json({ message: 'If this email is registered, a reset link has been sent.' });
     } catch (error) {
-        res.status(500).json({ message: "Server error", error: error.message });
+        console.error('Could not request password reset:', error.code);
+        res.status(500).json({ message: 'Password reset is temporarily unavailable' });
     }
 };
 
-/**
- * POST /api/auth/reset-password
- * Reset password using a valid reset token.
- */
 exports.resetPassword = async (req, res) => {
+    const { token, newPassword } = req.body ?? {};
+    if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token) || !validPassword(newPassword)) {
+        return res.status(400).json({ message: 'A valid reset link and password are required' });
+    }
+
+    let connection;
     try {
-        const { token, newPassword } = req.body;
-
-        if (!token || !newPassword) {
-            return res.status(400).json({ message: "Token and new password are required" });
-        }
-
-        if (newPassword.length < 6) {
-            return res.status(400).json({ message: "Password must be at least 6 characters" });
-        }
-
-        // 1. Find the token in the database
-        const [tokens] = await db.execute(
-            'SELECT * FROM password_reset_tokens WHERE token = ? AND used = 0',
-            [token]
+        const [[record]] = await db.execute(
+            'SELECT user_id FROM password_reset_tokens WHERE token = ? AND used = 0 AND expires_at > NOW()',
+            [hashToken(token)]
         );
+        if (!record) return res.status(400).json({ message: 'Invalid or expired reset link' });
 
-        if (tokens.length === 0) {
-            return res.status(400).json({ message: "Invalid or expired reset token" });
+        const hashedPassword = await bcrypt.hash(newPassword, 10);
+        connection = await db.getConnection();
+        await connection.beginTransaction();
+        await connection.execute('SELECT id FROM users WHERE id = ? FOR UPDATE', [record.user_id]);
+        const [claimed] = await connection.execute(
+            'UPDATE password_reset_tokens SET used = 1 WHERE token = ? AND used = 0 AND expires_at > NOW()',
+            [hashToken(token)]
+        );
+        if (!claimed.affectedRows) {
+            await connection.rollback();
+            return res.status(400).json({ message: 'Invalid or expired reset link' });
         }
 
-        const resetRecord = tokens[0];
-
-        // 2. Check if token has expired
-        if (new Date() > new Date(resetRecord.expires_at)) {
-            await db.execute('UPDATE password_reset_tokens SET used = 1 WHERE id = ?', [resetRecord.id]);
-            return res.status(400).json({ message: "Reset token has expired. Please request a new one." });
-        }
-
-        // 3. Hash the new password
-        const salt = await bcrypt.genSalt(10);
-        const hashedPassword = await bcrypt.hash(newPassword, salt);
-
-        // 4. Update the user's password
-        await db.execute('UPDATE users SET password = ? WHERE id = ?', [hashedPassword, resetRecord.user_id]);
-
-        // 5. Mark the token as used
-        await db.execute('UPDATE password_reset_tokens SET used = 1 WHERE id = ?', [resetRecord.id]);
-
-        res.json({ message: "Password has been reset successfully. You can now login." });
+        await connection.execute('UPDATE users SET password = ? WHERE id = ?', [hashedPassword, record.user_id]);
+        await connection.execute('UPDATE password_reset_tokens SET used = 1 WHERE user_id = ? AND used = 0', [record.user_id]);
+        await connection.commit();
+        res.json({ message: 'Password has been reset successfully. You can now login.' });
     } catch (error) {
-        res.status(500).json({ message: "Server error", error: error.message });
+        if (connection) await connection.rollback();
+        console.error('Could not reset password:', error.code);
+        res.status(500).json({ message: 'Password reset is temporarily unavailable' });
+    } finally {
+        connection?.release();
     }
 };

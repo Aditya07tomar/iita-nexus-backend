@@ -1,11 +1,6 @@
 const path = require('path');
-const fs = require('fs');
-
-// Ensure the upload directory exists
-const uploadDir = path.join(__dirname, '../../uploads/study-materials');
-if (!fs.existsSync(uploadDir)) {
-    fs.mkdirSync(uploadDir, { recursive: true });
-}
+const { randomUUID } = require('crypto');
+const { uploadDir } = require('./uploadStorage');
 
 // Allowed file types for study materials
 const ALLOWED_EXTENSIONS = ['.pdf', '.ppt', '.pptx', '.doc', '.docx', '.zip'];
@@ -22,8 +17,8 @@ try {
             cb(null, uploadDir);
         },
         filename: (req, file, cb) => {
-            // Create unique filename: timestamp-originalname (prevents collisions)
-            const uniqueName = `${Date.now()}-${file.originalname}`;
+            // Create unique filename: UUID plus the validated extension
+            const uniqueName = randomUUID() + path.extname(file.originalname).toLowerCase();
             cb(null, uniqueName);
         }
     });

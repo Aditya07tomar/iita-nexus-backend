@@ -1,4 +1,6 @@
 const db = require('../config/db');
+const { createPlacement, parsePlacement } = require('./placementController');
+const { deleteMaterial } = require('./materialController');
 const { broadcastNotification } = require('./notificationController');
 
 // ══════════════════════════════════════════
@@ -54,10 +56,11 @@ exports.getAnalytics = async (req, res) => {
  */
 exports.updatePlacement = async (req, res) => {
     try {
-        const { company_name, role, salary, deadline, location, status } = req.body;
+        const values = parsePlacement(req.body);
+        if (!values) return res.status(400).json({ message: 'Enter a company, role, valid status and optional HTTP(S) application URL.' });
         await db.execute(
-            'UPDATE placements SET company_name=?, role=?, salary=?, deadline=?, location=?, status=? WHERE id=?',
-            [company_name, role, salary, deadline, location, status, req.params.id]
+            'UPDATE placements SET company_name=?, role=?, salary=?, deadline=?, location=?, application_url=?, status=? WHERE id=?',
+            [...values, req.params.id]
         );
         res.json({ message: 'Placement updated' });
     } catch (error) {
@@ -82,25 +85,7 @@ exports.deletePlacement = async (req, res) => {
  * POST /api/admin/placements
  * Create a new placement drive and notify all users.
  */
-exports.createPlacement = async (req, res) => {
-    try {
-        const { company_name, role, salary, deadline, location } = req.body;
-        await db.execute(
-            'INSERT INTO placements (company_name, role, salary, deadline, location) VALUES (?, ?, ?, ?, ?)',
-            [company_name, role, salary, deadline, location]
-        );
-
-        // Broadcast notification to all users
-        await broadcastNotification(
-            '🎯 New Placement Drive',
-            `${company_name} is hiring for ${role}. Deadline: ${deadline}`
-        );
-
-        res.status(201).json({ message: 'Placement created and users notified' });
-    } catch (error) {
-        res.status(500).json({ message: 'Create failed', error: error.message });
-    }
-};
+exports.createPlacement = createPlacement;
 
 // ──── ANNOUNCEMENT MANAGEMENT ────
 
@@ -179,28 +164,7 @@ exports.updateMessMenu = async (req, res) => {
  * DELETE /api/admin/materials/:id
  * Admin can delete any material.
  */
-exports.deleteMaterial = async (req, res) => {
-    try {
-        const fs = require('fs');
-        const path = require('path');
-
-        const [rows] = await db.execute('SELECT * FROM study_materials WHERE id = ?', [req.params.id]);
-        if (rows.length === 0) {
-            return res.status(404).json({ message: 'Material not found' });
-        }
-
-        // Delete physical file
-        const filePath = path.join(__dirname, '../../uploads/study-materials', rows[0].file_path);
-        if (fs.existsSync(filePath)) {
-            fs.unlinkSync(filePath);
-        }
-
-        await db.execute('DELETE FROM study_materials WHERE id = ?', [req.params.id]);
-        res.json({ message: 'Material removed' });
-    } catch (error) {
-        res.status(500).json({ message: 'Delete failed', error: error.message });
-    }
-};
+exports.deleteMaterial = deleteMaterial;
 
 // ──── USER MANAGEMENT ────
 

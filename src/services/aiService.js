@@ -101,7 +101,7 @@ exports.askCampusBrain = async (userQuestion) => {
 
         // Initialize Gemini with the current model
         const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-        const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+        const model = genAI.getGenerativeModel({ model: process.env.GEMINI_MODEL || 'gemini-2.5-flash' });
 
         // Build the campus-aware prompt
         const prompt = `You are CampusFlow AI, the official intelligent assistant for a university campus management platform called CampusFlow.

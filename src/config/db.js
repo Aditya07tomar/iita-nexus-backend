@@ -1,5 +1,8 @@
 const mysql = require('mysql2');
 
+const ca = process.env.DB_SSL_CA?.replace(/\\n/g, '\n');
+const useTls = ca || process.env.DB_HOST?.endsWith('.aivencloud.com');
+
 const pool = mysql.createPool({
     host: process.env.DB_HOST,
     user: process.env.DB_USER,
@@ -7,6 +10,8 @@ const pool = mysql.createPool({
     database: process.env.DB_NAME,
     port: process.env.DB_PORT || 3306,
     socketPath: process.env.DB_SOCKET, // Added socket support for skip-networking mode
+    ssl: useTls ? { ca, rejectUnauthorized: true, verifyIdentity: true } : undefined,
+    dateStrings: ['DATE'],
     waitForConnections: true,
     connectionLimit: 10,
     queueLimit: 0

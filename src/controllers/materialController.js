@@ -1,6 +1,7 @@
 const db = require('../config/db');
 const path = require('path');
 const fs = require('fs');
+const { uploadDir } = require('../config/uploadStorage');
 
 /**
  * GET /api/materials
@@ -101,22 +102,17 @@ exports.uploadMaterial = async (req, res) => {
 
         const userId = req.user.id;
 
-        await db.execute(
-            `INSERT INTO study_materials 
-                (title, description, semester, subject, category, file_name, file_path, file_size, uploaded_by) 
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-                title,
-                description || '',
-                semester,
-                subject,
-                category || 'Notes',
-                req.file.originalname,
-                req.file.filename,
-                req.file.size,
-                userId
-            ]
-        );
+        const query = `INSERT INTO study_materials
+            (title, description, semester, subject, category, file_name, file_path, file_size, uploaded_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+        const values = [title, description || '', semester, subject, category || 'Notes',
+            req.file.originalname, req.file.filename, req.file.size, userId];
+
+        if (process.env.UPLOAD_STORAGE === 'database' || (process.env.RENDER && !process.env.UPLOAD_DIR)) {
+            await storeDatabaseMaterial(req.file, query, values);
+        } else {
+            await db.execute(query, values);
+        }
 
         res.status(201).json({ message: 'Material uploaded successfully' });
     } catch (error) {
@@ -124,10 +120,34 @@ exports.uploadMaterial = async (req, res) => {
         if (req.file) {
             fs.unlink(req.file.path, () => {});
         }
+        if (error.code === 'ER_NET_PACKET_TOO_LARGE') {
+            return res.status(413).json({ message: 'This file exceeds the database upload limit.' });
+        }
         console.error('Upload Error:', error.message);
         res.status(500).json({ message: 'Upload failed', error: error.message });
     }
 };
+
+async function storeDatabaseMaterial(file, query, values) {
+    const connection = await db.getConnection();
+    try {
+        const [[{ packetSize }]] = await connection.query('SELECT @@max_allowed_packet AS packetSize');
+        if (file.size + 1024 > packetSize) {
+            throw Object.assign(new Error('Material is too large for a database packet'), { code: 'ER_NET_PACKET_TOO_LARGE' });
+        }
+        const contents = await fs.promises.readFile(file.path);
+        await connection.beginTransaction();
+        const [created] = await connection.execute(query, values);
+        await connection.execute('INSERT INTO study_material_files (material_id, contents) VALUES (?, ?)', [created.insertId, contents]);
+        await connection.commit();
+    } catch (error) {
+        await connection.rollback();
+        throw error;
+    } finally {
+        connection.release();
+    }
+    await fs.promises.unlink(file.path).catch(error => console.error('Could not remove temporary upload:', error.code));
+}
 
 /**
  * DELETE /api/materials/:id
@@ -153,14 +173,11 @@ exports.deleteMaterial = async (req, res) => {
             return res.status(403).json({ message: 'Not authorized to delete this material' });
         }
 
-        // Delete the physical file from disk
-        const filePath = path.join(__dirname, '../../uploads/study-materials', material.file_path);
-        if (fs.existsSync(filePath)) {
-            fs.unlinkSync(filePath);
-        }
-
-        // Delete the database record
         await db.execute('DELETE FROM study_materials WHERE id = ?', [materialId]);
+        const filePath = path.join(uploadDir, path.basename(material.file_path));
+        await fs.promises.unlink(filePath).catch((error) => {
+            if (error.code !== 'ENOENT') console.error('Could not remove material file:', error.code);
+        });
 
         res.json({ message: 'Material deleted successfully' });
     } catch (error) {
@@ -184,7 +201,15 @@ exports.downloadMaterial = async (req, res) => {
         }
 
         const material = rows[0];
-        const filePath = path.join(__dirname, '../../uploads/study-materials', material.file_path);
+        const filePath = path.join(uploadDir, path.basename(material.file_path));
+
+        const [[stored]] = await db.execute('SELECT contents FROM study_material_files WHERE material_id = ?', [materialId]);
+        if (stored) {
+            res.attachment(material.file_name);
+            res.set('X-Content-Type-Options', 'nosniff');
+            await db.execute('UPDATE study_materials SET download_count = download_count + 1 WHERE id = ?', [materialId]);
+            return res.send(stored.contents);
+        }
 
         if (!fs.existsSync(filePath)) {
             return res.status(404).json({ message: 'File not found on server' });

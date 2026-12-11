@@ -2,27 +2,8 @@ const express = require('express');
 const router = express.Router();
 const aiController = require('../controllers/aiController');
 const { protect } = require('../middleware/authMiddleware');
-const jwt = require('jsonwebtoken');
-
-/**
- * Middleware: Optionally extract user from token.
- * Unlike 'protect', this does NOT block unauthenticated requests.
- */
-const extractUser = (req, res, next) => {
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer')) {
-        try {
-            const token = authHeader.split(' ')[1];
-            req.user = jwt.verify(token, process.env.JWT_SECRET);
-        } catch {
-            req.user = null;
-        }
-    }
-    next();
-};
-
 // POST /api/ai/chat → send a question to CampusFlow AI
-router.post('/chat', extractUser, aiController.chat);
+router.post('/chat', protect, aiController.chat);
 
 // Chat history routes (all require login)
 // GET    /api/ai/history     → list all chat history (?search=term)

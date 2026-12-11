@@ -11,8 +11,8 @@ exports.chat = async (req, res) => {
         // Accept both 'question' and 'message' keys for flexibility
         const question = req.body.question || req.body.message;
 
-        if (!question || question.trim().length === 0) {
-            return res.status(400).json({ message: "Please provide a question." });
+        if (typeof question !== 'string' || !question.trim() || question.length > 4000) {
+            return res.status(400).json({ message: "Please provide a question of up to 4,000 characters." });
         }
 
         const answer = await aiService.askCampusBrain(question);
@@ -35,8 +35,7 @@ exports.chat = async (req, res) => {
     } catch (error) {
         console.error("AI Chat Error:", error.message);
         res.status(500).json({
-            message: "AI could not process your request",
-            error: error.message
+            message: "AI could not process your request"
         });
     }
 };

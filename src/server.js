@@ -1,13 +1,15 @@
 const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
-const path = require('path');
 // Multer is optional — only needed for file upload routes
 let multer;
 try { multer = require('multer'); } catch (e) { multer = null; }
 
 // Load environment variables FIRST, before any module reads process.env
 dotenv.config();
+
+const db = require('./config/db');
+const { uploadDir } = require('./config/uploadStorage');
 
 const authRoutes = require('./routes/authRoutes');
 const placementRoutes = require('./routes/placementRoutes');
@@ -29,11 +31,16 @@ const app = express();
 // ──── CORS Configuration ────
 // Allow localhost during development, Vercel in production
 const allowedOrigins = [
-    'http://localhost:5174',
-    'http://localhost:3000',
+    ...(!process.env.RENDER && process.env.NODE_ENV !== 'production' ? [
+        'http://localhost:5173',
+        'http://127.0.0.1:5173',
+        'http://localhost:5174',
+        'http://localhost:3000'
+    ] : []),
+    'https://campusflowiiita.vercel.app',
     'https://iita-nexus-frontend.vercel.app',
-    'https://campusflowiiita.vercel.app' // Added your current frontend URL
-];
+    process.env.FRONTEND_URL
+].filter(Boolean);
 
 app.use(cors({
     origin: (origin, callback) => {
@@ -41,12 +48,11 @@ app.use(cors({
         if (!origin || allowedOrigins.includes(origin)) {
             callback(null, true);
         } else {
-            callback(new Error('Not allowed by CORS'));
+            callback(null, false);
         }
     },
     credentials: true,
-    // Added OPTIONS method for preflight requests
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'], 
+    methods: ['GET', 'POST', 'PUT', 'DELETE'],
     allowedHeaders: ['Content-Type', 'Authorization']
 }));
 
@@ -54,11 +60,40 @@ app.use(cors({
 app.use(express.json());
 
 // Serve uploaded files as static assets (for download links)
-app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
+app.use('/uploads/study-materials', express.static(uploadDir, { setHeaders: (res) => {
+    res.setHeader('Content-Disposition', 'attachment');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+} }));
 
 // ──── Health Check ────
 app.get('/', (req, res) => {
     res.json({ message: 'CampusFlow API is active and running.' });
+});
+
+app.get('/health/ready', async (req, res) => {
+    try {
+        await db.query('SELECT 1 FROM users LIMIT 1');
+        await db.query('SELECT application_url FROM placements LIMIT 1');
+        await db.query('SELECT material_id FROM study_material_files LIMIT 1');
+        res.json({ status: 'ready' });
+    } catch (error) {
+        console.error('Database readiness check failed:', error.code);
+        res.status(503).json({ status: 'unavailable' });
+    }
+});
+
+// Remove internal error details from API responses.
+app.use('/api', (req, res, next) => {
+    const sendJson = res.json.bind(res);
+    res.json = (body) => {
+        if (res.statusCode >= 500 && body?.error) {
+            console.error('API request failed:', req.method, req.path, body.error);
+            const { error, ...publicBody } = body;
+            return sendJson(publicBody);
+        }
+        return sendJson(body);
+    };
+    next();
 });
 
 // ──── Route Mounting ────
@@ -93,12 +128,14 @@ app.use((err, req, res, next) => {
     }
 
     console.error('Server Error:', err.stack);
-    res.status(500).json({ message: 'Something went wrong!', error: err.message });
+    res.status(500).json({ message: 'Something went wrong!' });
 });
 
 // ──── Start Server ────
 const PORT = process.env.PORT || 5050;
-app.listen(PORT, () => {
+if (require.main === module) app.listen(PORT, () => {
     console.log(`>>> CampusFlow Server running on port ${PORT}`);
     console.log(`>>> Allowed origins: ${allowedOrigins.join(', ')}`);
 });
+
+module.exports = app;
