@@ -1,14 +1,18 @@
 -- Local demo data only. Import schema.sql first into an empty disposable database.
 
 -- Seed weekly mess menu with sample data
-INSERT IGNORE INTO mess_menu (day_of_week, breakfast, lunch, dinner) VALUES
+INSERT INTO mess_menu (day_of_week, breakfast, lunch, dinner) VALUES
     ('Monday',    'Poha, Tea, Banana',           'Dal Fry, Rice, Roti, Salad',           'Paneer Butter Masala, Rice, Roti'),
     ('Tuesday',   'Idli Sambar, Coffee',          'Rajma, Rice, Roti, Raita',             'Chole, Rice, Roti, Gulab Jamun'),
     ('Wednesday', 'Aloo Paratha, Curd, Tea',      'Kadhi Pakora, Rice, Roti',             'Mix Veg, Dal, Rice, Roti'),
     ('Thursday',  'Bread Omelette, Juice',        'Sambar, Rice, Roti, Papad',            'Mushroom Curry, Rice, Roti'),
     ('Friday',    'Upma, Chutney, Tea',           'Aloo Gobi, Rice, Roti, Pickle',        'Dal Makhani, Rice, Roti, Ice Cream'),
     ('Saturday',  'Puri Bhaji, Tea',              'Biryani, Raita, Salad',                'Palak Paneer, Rice, Roti'),
-    ('Sunday',    'Chole Bhature, Lassi',         'Pulao, Dal, Roti, Sweet',              'Butter Chicken / Paneer Tikka, Rice, Naan');
+    ('Sunday',    'Chole Bhature, Lassi',         'Pulao, Dal, Roti, Sweet',              'Butter Chicken / Paneer Tikka, Rice, Naan') AS sample
+ON DUPLICATE KEY UPDATE
+    breakfast = COALESCE(mess_menu.breakfast, sample.breakfast),
+    lunch = COALESCE(mess_menu.lunch, sample.lunch),
+    dinner = COALESCE(mess_menu.dinner, sample.dinner);
 
 -- Seed sample placement drives
 INSERT IGNORE INTO placements (id, company_name, role, salary, deadline, location, status) VALUES

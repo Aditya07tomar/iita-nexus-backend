@@ -36,6 +36,9 @@ CREATE TABLE IF NOT EXISTS mess_menu (
     dinner TEXT
 );
 
+INSERT IGNORE INTO mess_menu (day_of_week) VALUES
+    ('Monday'), ('Tuesday'), ('Wednesday'), ('Thursday'), ('Friday'), ('Saturday'), ('Sunday');
+
 
 -- ──── Placements Table ────
 CREATE TABLE IF NOT EXISTS placements (
@@ -106,13 +109,14 @@ CREATE TABLE IF NOT EXISTS study_materials (
     KEY idx_materials_uploader (uploaded_by)
 );
 
--- ──── Password Reset Tokens Table ────
+-- ──── Persistent Study Material Files ────
 CREATE TABLE IF NOT EXISTS study_material_files (
     material_id INT PRIMARY KEY,
     contents LONGBLOB NOT NULL,
     FOREIGN KEY (material_id) REFERENCES study_materials(id) ON DELETE CASCADE
 );
 
+-- ──── Password Reset Tokens Table ────
 CREATE TABLE IF NOT EXISTS password_reset_tokens (
     id INT PRIMARY KEY AUTO_INCREMENT,
     user_id INT NOT NULL,

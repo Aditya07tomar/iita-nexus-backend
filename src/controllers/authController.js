@@ -9,6 +9,27 @@ const validPassword = (value) =>
     typeof value === 'string' && value.length >= 6 && Buffer.byteLength(value) <= 72;
 const hashToken = (value) => crypto.createHash('sha256').update(value).digest('hex');
 
+async function sendResetEmail(message) {
+    if (!process.env.RESEND_API_KEY) {
+        return nodemailer.createTransport(process.env.SMTP_URL, {
+            connectionTimeout: 8000,
+            greetingTimeout: 5000,
+            socketTimeout: 10000
+        }).sendMail(message);
+    }
+
+    const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(message),
+        signal: AbortSignal.timeout(10000)
+    });
+    if (!response.ok) throw Object.assign(new Error('Email provider rejected the message'), { code: response.status });
+}
+
 exports.register = async (req, res) => {
     const { name, email, password, roll_no } = req.body ?? {};
     if (typeof name !== 'string' || !name.trim() || name.length > 100 ||
@@ -60,8 +81,9 @@ exports.forgotPassword = async (req, res) => {
         return res.status(400).json({ message: 'Enter a valid email address' });
     }
 
-    const { SMTP_URL, SMTP_FROM, FRONTEND_URL } = process.env;
-    if (!SMTP_URL || !SMTP_FROM || !FRONTEND_URL) {
+    const { RESEND_API_KEY, EMAIL_FROM, SMTP_URL, SMTP_FROM, FRONTEND_URL } = process.env;
+    const sender = EMAIL_FROM || SMTP_FROM;
+    if ((!RESEND_API_KEY && !SMTP_URL) || !sender || !FRONTEND_URL) {
         return res.status(503).json({ message: 'Password reset is temporarily unavailable' });
     }
 
@@ -76,8 +98,8 @@ exports.forgotPassword = async (req, res) => {
                 [user.id, hashToken(token)]
             );
             try {
-                await nodemailer.createTransport(SMTP_URL).sendMail({
-                    from: SMTP_FROM,
+                await sendResetEmail({
+                    from: sender,
                     to: email,
                     subject: 'Reset your CampusFlow password',
                     text: `Reset your CampusFlow password within 15 minutes: ${resetUrl.href}`
