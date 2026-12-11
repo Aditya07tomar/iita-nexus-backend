@@ -116,6 +116,14 @@ CREATE TABLE IF NOT EXISTS study_material_files (
     FOREIGN KEY (material_id) REFERENCES study_materials(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS study_material_file_chunks (
+    material_id INT NOT NULL,
+    chunk_index INT NOT NULL,
+    contents MEDIUMBLOB NOT NULL,
+    PRIMARY KEY (material_id, chunk_index),
+    FOREIGN KEY (material_id) REFERENCES study_materials(id) ON DELETE CASCADE
+);
+
 -- ──── Password Reset Tokens Table ────
 CREATE TABLE IF NOT EXISTS password_reset_tokens (
     id INT PRIMARY KEY AUTO_INCREMENT,

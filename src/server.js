@@ -75,6 +75,7 @@ app.get('/health/ready', async (req, res) => {
         await db.query('SELECT 1 FROM users LIMIT 1');
         await db.query('SELECT application_url FROM placements LIMIT 1');
         await db.query('SELECT material_id FROM study_material_files LIMIT 1');
+        await db.query('SELECT material_id FROM study_material_file_chunks LIMIT 1');
         res.json({ status: 'ready' });
     } catch (error) {
         console.error('Database readiness check failed:', error.code);

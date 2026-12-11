@@ -132,13 +132,17 @@ async function storeDatabaseMaterial(file, query, values) {
     const connection = await db.getConnection();
     try {
         const [[{ packetSize }]] = await connection.query('SELECT @@max_allowed_packet AS packetSize');
-        if (file.size + 1024 > packetSize) {
-            throw Object.assign(new Error('Material is too large for a database packet'), { code: 'ER_NET_PACKET_TOO_LARGE' });
-        }
+        const chunkSize = Math.min(4 * 1024 * 1024, Number(packetSize) - 1024);
+        if (chunkSize <= 0) throw new Error('Database packet limit is too small for upload storage');
         const contents = await fs.promises.readFile(file.path);
         await connection.beginTransaction();
         const [created] = await connection.execute(query, values);
-        await connection.execute('INSERT INTO study_material_files (material_id, contents) VALUES (?, ?)', [created.insertId, contents]);
+        for (let offset = 0; offset < contents.length || offset === 0; offset += chunkSize) {
+            await connection.execute(
+                'INSERT INTO study_material_file_chunks (material_id, chunk_index, contents) VALUES (?, ?, ?)',
+                [created.insertId, offset / chunkSize, contents.subarray(offset, offset + chunkSize)]
+            );
+        }
         await connection.commit();
     } catch (error) {
         await connection.rollback();
@@ -203,12 +207,15 @@ exports.downloadMaterial = async (req, res) => {
         const material = rows[0];
         const filePath = path.join(uploadDir, path.basename(material.file_path));
 
-        const [[stored]] = await db.execute('SELECT contents FROM study_material_files WHERE material_id = ?', [materialId]);
-        if (stored) {
+        const [chunks] = await db.execute(
+            'SELECT contents FROM study_material_file_chunks WHERE material_id = ? ORDER BY chunk_index', [materialId]
+        );
+        const [[legacy]] = chunks.length ? [[]] : await db.execute('SELECT contents FROM study_material_files WHERE material_id = ?', [materialId]);
+        if (chunks.length || legacy) {
             res.attachment(material.file_name);
             res.set('X-Content-Type-Options', 'nosniff');
             await db.execute('UPDATE study_materials SET download_count = download_count + 1 WHERE id = ?', [materialId]);
-            return res.send(stored.contents);
+            return res.send(legacy?.contents ?? Buffer.concat(chunks.map(chunk => chunk.contents)));
         }
 
         if (!fs.existsSync(filePath)) {

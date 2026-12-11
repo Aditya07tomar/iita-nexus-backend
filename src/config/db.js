@@ -1,7 +1,7 @@
 const mysql = require('mysql2');
 
 const ca = process.env.DB_SSL_CA?.replace(/\\n/g, '\n');
-const useTls = ca || process.env.DB_HOST?.endsWith('.aivencloud.com');
+const useTls = process.env.DB_SSL === 'true' || ca || process.env.DB_HOST?.endsWith('.aivencloud.com');
 
 const pool = mysql.createPool({
     host: process.env.DB_HOST,
