@@ -1,4 +1,5 @@
 const express = require('express');
+const http = require('node:http');
 const cors = require('cors');
 const dotenv = require('dotenv');
 // Multer is optional — only needed for file upload routes
@@ -25,6 +26,8 @@ const marketplaceRoutes = require('./routes/marketplaceRoutes');
 const eventRoutes = require('./routes/eventRoutes');
 const feedbackRoutes = require('./routes/feedbackRoutes');
 const bookmarkRoutes = require('./routes/bookmarkRoutes');
+const chatRoutes = require('./routes/chatRoutes');
+const attachChatSocket = require('./services/chatSocket');
 
 const app = express();
 
@@ -76,6 +79,7 @@ app.get('/health/ready', async (req, res) => {
         await db.query('SELECT application_url FROM placements LIMIT 1');
         await db.query('SELECT material_id FROM study_material_files LIMIT 1');
         await db.query('SELECT material_id FROM study_material_file_chunks LIMIT 1');
+        await db.query('SELECT id FROM listing_chat_messages LIMIT 1');
         res.json({ status: 'ready' });
     } catch (error) {
         console.error('Database readiness check failed:', error.code);
@@ -112,6 +116,7 @@ app.use('/api/marketplace', marketplaceRoutes);
 app.use('/api/events', eventRoutes);
 app.use('/api/feedback', feedbackRoutes);
 app.use('/api/bookmarks', bookmarkRoutes);
+app.use('/api/chat', chatRoutes);
 
 // ──── Global Error Handler ────
 app.use((err, req, res, next) => {
@@ -134,7 +139,13 @@ app.use((err, req, res, next) => {
 
 // ──── Start Server ────
 const PORT = process.env.PORT || 5050;
-if (require.main === module) app.listen(PORT, () => {
+app.createHttpServer = () => {
+    const server = http.createServer(app);
+    app.locals.publishChat = attachChatSocket(server, allowedOrigins);
+    return server;
+};
+
+if (require.main === module) app.createHttpServer().listen(PORT, () => {
     console.log(`>>> CampusFlow Server running on port ${PORT}`);
     console.log(`>>> Allowed origins: ${allowedOrigins.join(', ')}`);
 });

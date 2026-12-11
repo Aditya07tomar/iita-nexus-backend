@@ -1,5 +1,11 @@
 const jwt = require('jsonwebtoken');
 
+function verifyAccessToken(token) {
+    const user = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+    if (!Number.isInteger(user.id) || user.id <= 0) throw new Error('Invalid user ID');
+    return user;
+}
+
 /**
  * Middleware: Protect routes by verifying JWT tokens.
  * Extracts user data from the token and attaches it to req.user.
@@ -13,7 +19,7 @@ const protect = (req, res, next) => {
 
     try {
         const token = authHeader.split(' ')[1];
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        const decoded = verifyAccessToken(token);
 
         // Attach decoded user info (id, role) to the request
         req.user = decoded;
@@ -39,4 +45,4 @@ const authorize = (...roles) => {
     };
 };
 
-module.exports = { protect, authorize };
+module.exports = { protect, authorize, verifyAccessToken };
